@@ -12,6 +12,8 @@
 // @grant        unsafeWindow
 // @run-at       document-start
 // @license      MIT
+// @downloadURL https://update.greasyfork.org/scripts/586337/Crunchyroll%20Custom%20Subtitle%20Renderer.user.js
+// @updateURL https://update.greasyfork.org/scripts/586337/Crunchyroll%20Custom%20Subtitle%20Renderer.meta.js
 // ==/UserScript==
 
 (function() {
@@ -29,7 +31,7 @@
     // 0.7 = 70% size (Even smaller)
     // 1.0 = 100% size (Default)
     // 1.2 = 120% size (Larger)
-    const SUBTITLE_SCALE = 0.8;
+    const SUBTITLE_SCALE = 0.5;
 
 
     // 2. VERTICAL POSITION
@@ -49,7 +51,7 @@
     // subtitle file in an adjustable overlay.
     const FORCE_CLEAN_STREAM_FOR_HARDSUBS = true;
     const GENERATED_SUBTITLE_OVERLAY = true;
-    const GENERATED_SUBTITLE_LANGUAGE = "es-419"; // Use "auto" to infer from the page/player.
+    const GENERATED_SUBTITLE_LANGUAGE = "auto"; // Use "auto" to infer from the page/player.
     const GENERATED_SUBTITLE_VERTICAL_POSITION = "4%";
 
 
@@ -78,7 +80,7 @@
     const SUBTITLE_RESOURCE_PATTERN = /subtitle|caption|timedtext|texttrack|text-track|webvtt|\.vtt|\.ttml|\.srt|\.ass|\.ssa/i;
     const MANIFEST_CONTENT_TYPE_PATTERN = /application\/(?:dash\+xml|x-mpegurl|vnd\.apple\.mpegurl)|mpegurl/i;
     const SUBTITLE_CONTENT_TYPE_PATTERN = /text\/vtt|application\/(?:ttml|x-subrip)|text\/(?:srt|subrip)/i;
-    const PLAYBACK_V3_PATTERN = /\/playback\/v3\/[^/]+\/web\/[^/]+\/play(?:[?#]|$)/i;
+    const PLAYBACK_V3_PATTERN = /\/playback\/v\d+\/[^/]+\/web\/[^/]+\/play(?:[?#]|$)/i;
     const SETTINGS_STORAGE_KEY = 'crsr-generated-subtitle-settings-v2';
     const FONT_STYLESHEET_LINK_ID = 'crsr-subtitle-font-stylesheet';
     const DEFAULT_FONT_STYLESHEET_URL = 'https://cdn.jsdelivr.net/npm/gotham-pro-font@1.0.0/fonts.min.css';
@@ -645,7 +647,65 @@
         selectFirstFamily: false
     });
     installFullscreenHooks();
+    installSubtitleToggleHotkey();
+    installNavigationCleanupHooks();
     patchAttachShadow();
+
+    function isWatchPage() {
+        return /\/watch\//i.test(location.pathname);
+    }
+
+    function cleanupIfNotWatchPage(reason) {
+        if (!isWatchPage()) {
+            if (playbackState.cues.length || playbackState.annotationCues.length || playbackState.overlay) {
+                resetGeneratedSubtitleState(reason);
+            }
+            if (settingsUiState.root) {
+                settingsUiState.root.style.setProperty('display', 'none', 'important');
+            }
+        } else if (settingsUiState.root) {
+            settingsUiState.root.style.removeProperty('display');
+        }
+    }
+
+    function installNavigationCleanupHooks() {
+        const wrapHistory = (method) => {
+            const original = history[method];
+            if (typeof original !== 'function' || original.__crsrWrapped) {
+                return;
+            }
+            history[method] = function () {
+                const result = original.apply(this, arguments);
+                cleanupIfNotWatchPage(`history-${method}`);
+                return result;
+            };
+            history[method].__crsrWrapped = true;
+        };
+
+        wrapHistory('pushState');
+        wrapHistory('replaceState');
+        window.addEventListener('popstate', () => cleanupIfNotWatchPage('popstate'));
+        setInterval(() => cleanupIfNotWatchPage('url-poll'), 500);
+    }
+
+    let previousSubtitleLanguage = 'auto';
+    function installSubtitleToggleHotkey() {
+        window.addEventListener('keydown', (event) => {
+            const activeTag = document.activeElement?.tagName;
+            if (activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT' || document.activeElement?.isContentEditable) {
+                return;
+            }
+            if (event.key.toLowerCase() === 'h' && !event.ctrlKey && !event.altKey && !event.metaKey) {
+                const current = normalizeLocale(generatedSubtitleSettings.language).toLowerCase();
+                if (current === 'none') {
+                    setGeneratedSubtitleLanguage(previousSubtitleLanguage || 'auto');
+                } else {
+                    previousSubtitleLanguage = generatedSubtitleSettings.language || 'auto';
+                    setGeneratedSubtitleLanguage('none');
+                }
+            }
+        }, true);
+    }
 
     if (document.readyState === 'loading') {
         document.addEventListener('DOMContentLoaded', startObserver, { once: true });
@@ -1708,12 +1768,14 @@
         } : null;
 
         if (!selected?.url) {
-            playbackState.subtitleStatus = 'missing';
-            debugLog('generated subtitle skipped: no matching subtitle URL', {
-                reason,
-                configuredLanguage: runtimeGeneratedSubtitleLanguage,
-                available: Object.keys(playback.subtitles || {})
-            });
+            resetGeneratedSubtitleState(
+                normalizeLocale(runtimeGeneratedSubtitleLanguage).toLowerCase() === 'none'
+                    ? 'language-none'
+                    : 'missing-subtitle-url'
+            );
+            playbackState.subtitleStatus = normalizeLocale(runtimeGeneratedSubtitleLanguage).toLowerCase() === 'none'
+                ? 'disabled'
+                : 'missing';
             return null;
         }
 
@@ -1925,6 +1987,9 @@
     }
 
     function chooseGeneratedSubtitle(playback) {
+        if (normalizeLocale(runtimeGeneratedSubtitleLanguage).toLowerCase() === 'none') {
+            return null;
+        }
         const subtitles = playback?.subtitles || {};
         const languages = Object.keys(subtitles).filter((language) => subtitles[language]?.url);
         if (!languages.length) {
@@ -2438,13 +2503,20 @@
     }
 
     function renderGeneratedSubtitleFrame() {
+        if (!isWatchPage()) {
+            cleanupIfNotWatchPage('render-not-watch-page');
+            return;
+        }
+
         const video = getPrimaryVideo();
         if (video && (!playbackState.dialogueCanvas || playbackState.overlay?.parentNode !== getVideoOverlayContainer(video))) {
             ensureGeneratedSubtitleOverlay();
         }
 
         const canvas = playbackState.dialogueCanvas;
-        if (!video || !canvas) {
+        if (!video || !video.isConnected || !canvas) {
+            clearGeneratedDialogueCanvas();
+            clearGeneratedAnnotationNodes();
             playbackState.renderRaf = requestAnimationFrame(renderGeneratedSubtitleFrame);
             return;
         }
@@ -3830,7 +3902,7 @@
     }
 
     function getHardsubLocaleFromUrl(url) {
-        const match = String(url).match(/\/static\/[^/]+\/\d+\/([^/?#]+)\/(?:dash|hls)\//i);
+        const match = String(url).match(/\/static\/[^/]+\/[^/]+\/([^/?#]+)\/(?:cenc\/)?(?:dash|hls)\//i);
         if (!match) {
             return null;
         }
@@ -4212,25 +4284,25 @@
 
         settingsUiState.controls = {};
         grid.append(
-            createSelectField('Idioma', 'language'),
-            createTextField('CSS fuente', 'fontStylesheetUrl'),
-            createSelectField('Fuente', 'fontFamily'),
-            createRangeField('Tamano px', 'fontSize', 18, 72, 1),
-            createRangeField('Escala', 'scale', 0.4, 1.6, 0.05),
-            createRangeField('Posicion', 'verticalPositionPct', 0, 24, 0.5),
-            createSelectField('Peso', 'fontWeight'),
-            createColorField('Texto', 'textColor'),
-            createColorField('Fondo', 'backgroundColor'),
-            createRangeField('Fondo %', 'backgroundOpacityPct', 0, 100, 1),
-            createColorField('Borde', 'outlineColor'),
-            createRangeField('Borde px', 'outlineWidth', 0, 8, 0.5),
-            createColorField('Sombra', 'shadowColor'),
-            createRangeField('Sombra px', 'shadowBlur', 0, 24, 1),
-            createRangeField('Linea', 'lineHeight', 0.8, 1.8, 0.01),
-            createRangeField('Tracking', 'letterSpacing', -1, 3, 0.1),
+            createSelectField('Language', 'language'),
+            createTextField('CSS Style', 'fontStylesheetUrl'),
+            createSelectField('Font', 'fontFamily'),
+            createRangeField('Font size', 'fontSize', 18, 72, 1),
+            createRangeField('Scale', 'scale', 0.4, 1.6, 0.05),
+            createRangeField('V Position', 'verticalPositionPct', 0, 24, 0.5),
+            createSelectField('Weight', 'fontWeight'),
+            createColorField('Color', 'textColor'),
+            createColorField('Background', 'backgroundColor'),
+            createRangeField('Bkgd Opacity', 'backgroundOpacityPct', 0, 100, 1),
+            createColorField('Border', 'outlineColor'),
+            createRangeField('Width', 'outlineWidth', 0, 8, 0.5),
+            createColorField('Shadow', 'shadowColor'),
+            createRangeField('Blur', 'shadowBlur', 0, 24, 1),
+            createRangeField('Height', 'lineHeight', 0.8, 1.8, 0.01),
+            createRangeField('Spacing', 'letterSpacing', -1, 3, 0.1),
             createRangeField('Pad X', 'paddingX', 0, 36, 1),
             createRangeField('Pad Y', 'paddingY', 0, 24, 1),
-            createRangeField('Radio', 'borderRadius', 0, 24, 1)
+            createRangeField('Radius', 'borderRadius', 0, 24, 1)
         );
 
         const actions = document.createElement('div');
@@ -4238,19 +4310,19 @@
         const reload = document.createElement('button');
         reload.className = 'crsr-settings-action';
         reload.type = 'button';
-        reload.textContent = 'Recargar';
+        reload.textContent = 'Reload';
         const downloadSubtitle = document.createElement('button');
         downloadSubtitle.className = 'crsr-settings-action';
         downloadSubtitle.type = 'button';
-        downloadSubtitle.textContent = 'Descargar ASS';
+        downloadSubtitle.textContent = 'Download ASS';
         const loadLocalSubtitle = document.createElement('button');
         loadLocalSubtitle.className = 'crsr-settings-action';
         loadLocalSubtitle.type = 'button';
-        loadLocalSubtitle.textContent = 'Cargar ASS';
+        loadLocalSubtitle.textContent = 'Load ASS';
         const loadFont = document.createElement('button');
         loadFont.className = 'crsr-settings-action';
         loadFont.type = 'button';
-        loadFont.textContent = 'Cargar CSS';
+        loadFont.textContent = 'Load CSS';
         const localSubtitleInput = document.createElement('input');
         localSubtitleInput.type = 'file';
         localSubtitleInput.accept = '.ass,.ssa,.vtt,.srt,text/plain,text/vtt';
@@ -4467,7 +4539,7 @@
 
         const languages = getAvailableSubtitleLanguages();
         const current = generatedSubtitleSettings.language;
-        const values = ['auto', ...languages];
+        const values = ['auto', 'none', ...languages];
         if (current && !values.includes(current)) {
             values.splice(1, 0, current);
         }
@@ -4553,7 +4625,7 @@
         button.title = title || '';
         setTimeout(() => {
             if (button.isConnected) {
-                button.textContent = fallbackText || 'Cargar CSS';
+                button.textContent = fallbackText || 'Load CSS';
             }
         }, 1600);
     }
