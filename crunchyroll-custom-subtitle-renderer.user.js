@@ -1,19 +1,17 @@
 // ==UserScript==
-// @name         Crunchyroll Custom Subtitle Renderer
-// @namespace    https://github.com/neura-neura/userscripts
-// @version      1.0
-// @description  Forces clean Crunchyroll playback and renders adjustable ASS subtitles, annotations, and local subtitle files
-// @author       neura-neura
-// @homepageURL  https://github.com/neura-neura/userscripts
-// @supportURL   https://github.com/neura-neura/userscripts/issues
+// @name         Crunchyroll Custom Subtitle Renderer and Risizer
+// @namespace    https://github.com/grumbled/Crunchyroll-Custom-Subtitle-Renderer-and-Resizer
+// @version      1.1
+// @description  Forces clean Crunchyroll playback and renders adjustable ASS subtitles, annotations, and local subtitle files (Updated fork with playback v4 fix, hide hotkey, and SPA cleanup)
+// @author       grumbled (original by neura-neura)
+// @homepageURL  https://github.com/grumbled/Crunchyroll-Custom-Subtitle-Renderer-and-Resizer
+// @supportURL   https://github.com/grumbled/Crunchyroll-Custom-Subtitle-Renderer-and-Resizer/issues
 // @match        *://*.crunchyroll.com/*
 // @match        *://static.crunchyroll.com/vilos-v2/web/vilos/player.html*
 // @grant        GM_addStyle
 // @grant        unsafeWindow
 // @run-at       document-start
 // @license      MIT
-// @downloadURL https://update.greasyfork.org/scripts/586337/Crunchyroll%20Custom%20Subtitle%20Renderer.user.js
-// @updateURL https://update.greasyfork.org/scripts/586337/Crunchyroll%20Custom%20Subtitle%20Renderer.meta.js
 // ==/UserScript==
 
 (function() {
