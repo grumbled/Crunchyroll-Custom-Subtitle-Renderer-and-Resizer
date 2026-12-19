@@ -1871,7 +1871,7 @@
 
         if (!playbackState.subtitleRawText) {
             debugLog('subtitle download skipped: no subtitle text loaded');
-            window.alert?.('Aun no hay un subtitulo cargado para descargar.');
+            window.alert?.('No subtitle is loaded yet to download.');
             return null;
         }
 
@@ -4283,7 +4283,7 @@
         settingsUiState.controls = {};
         grid.append(
             createSelectField('Language', 'language'),
-            createTextField('CSS Style', 'fontStylesheetUrl'),
+            createTextField('Font CSS URL', 'fontStylesheetUrl'),
             createSelectField('Font', 'fontFamily'),
             createRangeField('Font size', 'fontSize', 18, 72, 1),
             createRangeField('Scale', 'scale', 0.4, 1.6, 0.05),
@@ -4312,11 +4312,11 @@
         const downloadSubtitle = document.createElement('button');
         downloadSubtitle.className = 'crsr-settings-action';
         downloadSubtitle.type = 'button';
-        downloadSubtitle.textContent = 'Download ASS';
+        downloadSubtitle.textContent = 'Downlaod Sub';
         const loadLocalSubtitle = document.createElement('button');
         loadLocalSubtitle.className = 'crsr-settings-action';
         loadLocalSubtitle.type = 'button';
-        loadLocalSubtitle.textContent = 'Load ASS';
+        loadLocalSubtitle.textContent = 'Load Sub';
         const loadFont = document.createElement('button');
         loadFont.className = 'crsr-settings-action';
         loadFont.type = 'button';
@@ -4577,8 +4577,8 @@
 
         if (button) {
             button.disabled = true;
-            button.textContent = 'Cargando...';
-            button.title = normalizedUrl || 'Quitar CSS de fuente';
+            button.textContent = 'Loading...';
+            button.title = normalizedUrl || 'Remove font CSS';
         }
 
         setGeneratedSubtitleStyle({ fontStylesheetUrl: normalizedUrl }, {
@@ -4592,22 +4592,22 @@
 
             if (button) {
                 const label = !normalizedUrl
-                    ? 'CSS quitado'
+                    ? 'CSS removed'
                     : families.length
-                        ? 'CSS cargado'
-                        : 'CSS enlazado';
+                        ? 'CSS loaded'
+                        : 'CSS linked';
                 const title = families.length
-                    ? `Fuentes detectadas: ${families.join(', ')}`
+                    ? `Detected fonts: ${families.join(', ')}`
                     : normalizedUrl
-                        ? 'CSS enlazado. Si la fuente no aparece en la lista, el navegador aun puede usarla si ya esta seleccionada por nombre.'
-                        : 'CSS de fuente removido';
+                        ? 'CSS linked. If the font does not appear in the list, the browser can still use it if already selected by name.'
+                        : 'Font CSS removed';
                 setTemporaryButtonState(button, label, title, previousText);
             }
 
             return families;
         } catch (error) {
             if (button) {
-                setTemporaryButtonState(button, 'Error CSS', error?.message || 'No se pudo cargar el CSS', previousText);
+                setTemporaryButtonState(button, 'CSS Error', error?.message || 'Could not load CSS', previousText);
             }
             debugError('font stylesheet load failed', error, { url: redactUrl(normalizedUrl) });
             return [];
