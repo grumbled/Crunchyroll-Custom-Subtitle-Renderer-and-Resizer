@@ -4312,11 +4312,11 @@
         const downloadSubtitle = document.createElement('button');
         downloadSubtitle.className = 'crsr-settings-action';
         downloadSubtitle.type = 'button';
-        downloadSubtitle.textContent = 'Downlaod Sub';
+        downloadSubtitle.textContent = 'Download Sub File';
         const loadLocalSubtitle = document.createElement('button');
         loadLocalSubtitle.className = 'crsr-settings-action';
         loadLocalSubtitle.type = 'button';
-        loadLocalSubtitle.textContent = 'Load Sub';
+        loadLocalSubtitle.textContent = 'Load Sub File';
         const loadFont = document.createElement('button');
         loadFont.className = 'crsr-settings-action';
         loadFont.type = 'button';
