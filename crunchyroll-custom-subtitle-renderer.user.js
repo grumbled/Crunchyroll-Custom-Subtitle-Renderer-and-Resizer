@@ -1,7 +1,7 @@
 // ==UserScript==
-// @name         Crunchyroll Custom Subtitle Renderer and Risizer
+// @name         Crunchyroll Custom Subtitle Renderer and Resizer
 // @namespace    https://github.com/grumbled/Crunchyroll-Custom-Subtitle-Renderer-and-Resizer
-// @version      1.12
+// @version      1.2
 // @description  Forces clean Crunchyroll playback and renders adjustable ASS subtitles, annotations, and local subtitle files (Updated fork with playback v4 fix, hide hotkey, and SPA cleanup)
 // @author       grumbled (original by neura-neura)
 // @homepageURL  https://github.com/grumbled/Crunchyroll-Custom-Subtitle-Renderer-and-Resizer
@@ -40,7 +40,6 @@
     // "0%"  (At the very bottom edge)
     // "-2%" (Slightly lower, potentially cutting into the controls area)
     // "5%"  (Higher up on the screen)
-    const VERTICAL_POSITION = "1%";
 
 
     // 3. GENERATED SUBTITLES
@@ -57,9 +56,6 @@
     // Keep this enabled while troubleshooting. Filter the browser console by [CRSR].
     const DEBUG = false;
     const DEBUG_VERBOSE = false;
-    const HEURISTIC_TEXT_OVERLAYS = true;
-    const HEURISTIC_SCAN_INTERVAL_MS = 500;
-    const HEURISTIC_TEXT_SELECTOR = 'div, span, p, b, i, em, strong, font, ruby, rt, rb, h1, h2, h3, h4, h5, h6, [role="text"]';
 
 
     // =================================================================================
@@ -67,10 +63,8 @@
     // =================================================================================
 
     const STYLE_ID = 'crunchyroll-subtitle-resizer-style';
-    const PROCESSED_ATTR = 'data-crsr-processed';
     const DEBUG_PREFIX = '[CRSR]';
     const DEBUG_MAX_ITEMS = 30;
-    const HEURISTIC_ATTR = 'data-crsr-heuristic';
     const DEBUG_WINDOW = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
     const NETWORK_MAX_RECORDS = 80;
     const NETWORK_BODY_SNIPPET_MAX_CHARS = 5000;
@@ -120,14 +114,7 @@
         href: location.href,
         readyStateAtStart: document.readyState,
         stylesInjected: 0,
-        rootsObserved: 0,
-        processRootCalls: 0,
-        heuristicScanCalls: 0,
-        heuristicCandidatesMatched: 0,
-        heuristicCandidatesProcessed: 0,
         shadowRootsKnown: 0,
-        lastProbeCount: 0,
-        lastSampleCount: 0,
         lastPlaybackAnalysis: null,
         networkRequests: 0,
         networkManifestUrls: 0,
@@ -137,10 +124,6 @@
         cleanStreamRewrites: 0,
         generatedSubtitleCues: 0,
         generatedAnnotationCues: 0,
-        candidatesMatched: 0,
-        candidatesProcessed: 0,
-        candidatesSkipped: 0,
-        lastCandidates: [],
         errors: []
     };
     const networkState = {
@@ -171,14 +154,14 @@
         subtitleStatus: 'idle',
         cues: [],
         annotationCues: [],
+        manifestPeriodOffsetSeconds: 0,
+        lastCleanManifestUrl: null,
         loadPromise: null,
         renderRaf: null,
         overlay: null,
         annotationLayer: null,
         dialogueCanvas: null,
         dialogueCanvasContext: null,
-        overlayAnchor: null,
-        overlayText: null,
         lastRenderedText: null,
         lastRenderedDialogueKey: null,
         lastNonEmptyDialogueText: '',
@@ -213,76 +196,9 @@
         '.bitmovinplayer-container',
         '.bmpui-ui-player'
     ];
-    const SUBTITLE_SELECTORS = [
-        '#velocity-canvas',
-        '.bmpui-ui-subtitle-overlay',
-        '.bmpui-ui-subtitle-region-container',
-        '.bmpui-ui-subtitle-region',
-        '.bmpui-ui-subtitle-label',
-        '[class*="subtitle" i]',
-        '[class*="caption" i]',
-        '[class*="closed-caption" i]',
-        '[class*="text-track" i]',
-        '[class*="timedtext" i]',
-        '[class*="cue" i]',
-        '[data-testid*="subtitle" i]',
-        '[data-testid*="caption" i]',
-        '[data-testid*="cue" i]'
-    ];
-    const SUBTITLE_SELECTOR_LIST = SUBTITLE_SELECTORS.join(',');
-    const PLAYER_SUBTITLE_SELECTOR_LIST = SUBTITLE_SELECTORS
-        .map((selector) => PLAYER_SELECTORS.map((playerSelector) => `${playerSelector} ${selector}`).join(','))
-        .join(',');
-    const INTERACTIVE_SELECTORS = [
-        'button',
-        'a',
-        'input',
-        'select',
-        'textarea',
-        '[role="button"]',
-        '[role="menu"]',
-        '[role="menuitem"]',
-        '[role="dialog"]',
-        '[class*="button" i]',
-        '[class*="menu" i]',
-        '[class*="tooltip" i]',
-        '[class*="popover" i]',
-        '[class*="dropdown" i]',
-        '[data-testid*="control" i]',
-        '[data-testid*="button" i]',
-        '[data-testid*="menu" i]'
-    ];
-    const CONTROLISH_SELECTORS = [
-        ...INTERACTIVE_SELECTORS,
-        '[id*="accessibility-announcer" i]',
-        '[id*="seek" i]',
-        '[id*="slider" i]',
-        '[class*="accessibility-announcer" i]',
-        '[class*="button" i]',
-        '[class*="menu" i]',
-        '[class*="tooltip" i]',
-        '[class*="popover" i]',
-        '[class*="dropdown" i]',
-        '[class*="seek" i]',
-        '[class*="slider" i]',
-        '[class*="progress" i]',
-        '[class*="scrubber" i]',
-        '[class*="time" i]',
-        '[class*="volume" i]',
-        '[class*="settings" i]',
-        '[class*="skip" i]',
-        '[data-testid*="control" i]',
-        '[data-testid*="button" i]',
-        '[data-testid*="menu" i]',
-        '[data-testid*="time" i]',
-        '[data-testid*="skip" i]'
-    ];
-    const CONTROLISH_SELECTOR_LIST = CONTROLISH_SELECTORS.join(',');
 
     const cssSubtitleResize = `
         :root {
-            --crsr-subtitle-scale: ${SUBTITLE_SCALE};
-            --crsr-vertical-position: ${VERTICAL_POSITION};
             --crsr-generated-subtitle-scale: ${generatedSubtitleSettings.scale};
             --crsr-generated-vertical-position: ${generatedSubtitleSettings.verticalPosition};
             --crsr-generated-text-color: ${generatedSubtitleSettings.textColor};
@@ -304,36 +220,7 @@
             line-height: 1.2 !important;
         }
 
-        #velocity-canvas {
-            transform: scale(${SUBTITLE_SCALE}) !important;
-            transform-origin: bottom center !important;
-            bottom: ${VERTICAL_POSITION} !important;
-            width: 100% !important;
-            height: 100% !important;
-            object-fit: contain !important;
-        }
 
-        #player-container .bmpui-ui-subtitle-overlay,
-        #player-container [class*="subtitle" i][class*="overlay" i],
-        #player-container [class*="caption" i][class*="overlay" i],
-        .video-player-wrapper .bmpui-ui-subtitle-overlay,
-        .video-player-wrapper [class*="subtitle" i][class*="overlay" i],
-        .video-player-wrapper [class*="caption" i][class*="overlay" i],
-        .katamariDesktop .bmpui-ui-subtitle-overlay,
-        .katamariDesktop [class*="subtitle" i][class*="overlay" i],
-        .katamariDesktop [class*="caption" i][class*="overlay" i] {
-            bottom: var(--crsr-vertical-position) !important;
-        }
-
-        #player-container .bmpui-ui-subtitle-label,
-        .video-player-wrapper .bmpui-ui-subtitle-label,
-        .katamariDesktop .bmpui-ui-subtitle-label,
-        #player-container [${PROCESSED_ATTR}="true"]:not([${HEURISTIC_ATTR}="true"]),
-        .video-player-wrapper [${PROCESSED_ATTR}="true"]:not([${HEURISTIC_ATTR}="true"]),
-        .katamariDesktop [${PROCESSED_ATTR}="true"]:not([${HEURISTIC_ATTR}="true"]) {
-            scale: var(--crsr-subtitle-scale) !important;
-            transform-origin: bottom center !important;
-        }
 
         #crsr-generated-subtitle-overlay {
             position: var(--crsr-generated-overlay-position, absolute) !important;
@@ -391,80 +278,6 @@
             will-change: transform !important;
             overflow-wrap: anywhere !important;
             word-break: normal !important;
-        }
-
-        #crsr-generated-subtitle-anchor {
-            position: absolute !important;
-            left: 0 !important;
-            right: 0 !important;
-            bottom: var(--crsr-generated-vertical-position) !important;
-            display: block !important;
-            width: 100% !important;
-            max-width: 100% !important;
-            padding: 0 4vw !important;
-            transform: translateZ(0) !important;
-            transform-origin: bottom center !important;
-            text-align: center !important;
-            box-sizing: border-box !important;
-            pointer-events: none !important;
-            contain: layout style !important;
-            z-index: 3 !important;
-        }
-
-        #crsr-generated-subtitle-text {
-            position: absolute !important;
-            left: 50% !important;
-            bottom: 0 !important;
-            display: inline-block !important;
-            width: auto !important;
-            max-width: calc(100% - 8vw) !important;
-            transform: translateX(-50%) translateZ(0) scale(var(--crsr-generated-subtitle-scale)) !important;
-            transform-origin: bottom center !important;
-            color: var(--crsr-generated-text-color) !important;
-            background: rgb(var(--crsr-generated-bg-rgb) / var(--crsr-generated-bg-opacity)) !important;
-            font-family: var(--crsr-generated-font-family) !important;
-            font-size: var(--crsr-generated-font-size) !important;
-            font-weight: var(--crsr-generated-font-weight) !important;
-            font-optical-sizing: auto !important;
-            font-synthesis-weight: auto !important;
-            font-variation-settings: 'wght' var(--crsr-generated-font-weight) !important;
-            line-height: var(--crsr-generated-line-height) !important;
-            letter-spacing: var(--crsr-generated-letter-spacing) !important;
-            padding: var(--crsr-generated-padding-y) var(--crsr-generated-padding-x) !important;
-            border-radius: var(--crsr-generated-radius) !important;
-            text-align: center !important;
-            white-space: pre-wrap !important;
-            text-shadow: var(--crsr-generated-text-shadow) !important;
-            text-rendering: geometricPrecision !important;
-            backface-visibility: hidden !important;
-            will-change: transform !important;
-            contain: layout paint style !important;
-            word-break: normal !important;
-            overflow-wrap: anywhere !important;
-        }
-
-        #crsr-generated-subtitle-text *,
-        #crsr-generated-subtitle-text i,
-        #crsr-generated-subtitle-text em,
-        #crsr-generated-subtitle-text u,
-        #crsr-generated-subtitle-text font {
-            font-family: inherit !important;
-            font-size: inherit !important;
-            font-optical-sizing: inherit !important;
-            font-synthesis-weight: inherit !important;
-            font-variation-settings: inherit !important;
-            line-height: inherit !important;
-            letter-spacing: inherit !important;
-            text-shadow: inherit !important;
-        }
-
-        #crsr-generated-subtitle-text i,
-        #crsr-generated-subtitle-text em {
-            display: inline-block !important;
-            font-style: normal !important;
-            font-weight: var(--crsr-generated-font-weight) !important;
-            transform: skewX(-12deg) !important;
-            transform-origin: center !important;
         }
 
         #crsr-settings-root {
@@ -630,7 +443,6 @@
         href: location.href,
         readyState: document.readyState,
         scale: SUBTITLE_SCALE,
-        verticalPosition: VERTICAL_POSITION,
         generatedSubtitleVerticalPosition: GENERATED_SUBTITLE_VERTICAL_POSITION,
         unsafeWindowAvailable: DEBUG_WINDOW !== window,
         userAgent: navigator.userAgent
@@ -705,12 +517,6 @@
         }, true);
     }
 
-    if (document.readyState === 'loading') {
-        document.addEventListener('DOMContentLoaded', startObserver, { once: true });
-    } else {
-        startObserver();
-    }
-
     function injectStyle(root, css) {
         if (root === document && typeof GM_addStyle === 'function') {
             GM_addStyle(css);
@@ -750,226 +556,12 @@
             const shadowRoot = originalAttachShadow.call(this, init);
             debugVerbose('shadow root created', describeElement(this));
             registerShadowRoot(shadowRoot);
-            scheduleHeuristicScan('shadow-root-created');
             return shadowRoot;
         };
         Element.prototype.attachShadow.__crsrPatched = true;
         debugLog('attachShadow patched');
     }
-
-    function startObserver() {
-        debugLog('startObserver', {
-            readyState: document.readyState,
-            playerMatches: countMatches(PLAYER_SELECTORS.join(',')),
-            subtitleMatches: countMatches(PLAYER_SUBTITLE_SELECTOR_LIST),
-            videos: countMatches('video'),
-            canvases: countMatches('canvas')
-        });
-
-        processRoot(document);
-        observeRoot(document);
-        registerExistingShadowRoots(document);
-        ensureSettingsUi();
-        startHeuristicInterval();
-        scheduleHeuristicScan('start-observer');
-
-        printSummarySoon();
-    }
-
-    function observeRoot(root) {
-        if (root.__crsrObserver) {
-            debugVerbose('observer skipped', {
-                reason: 'already-observing',
-                root: describeRoot(root)
-            });
-            return;
-        }
-
-        const observer = new MutationObserver((mutations) => {
-            let shouldRunHeuristicScan = false;
-
-            for (const mutation of mutations) {
-                if (isCrsrOwnedNode(mutation.target)) {
-                    continue;
-                }
-
-                if (mutation.type === 'childList') {
-                    for (const node of mutation.addedNodes) {
-                        if (isCrsrOwnedNode(node)) {
-                            continue;
-                        }
-
-                        if (node.nodeType === Node.ELEMENT_NODE) {
-                            processRoot(node);
-                            registerExistingShadowRoots(node);
-                            shouldRunHeuristicScan = true;
-                        } else if (node.nodeType === Node.TEXT_NODE) {
-                            shouldRunHeuristicScan = true;
-                        }
-                    }
-                    continue;
-                }
-
-                if (mutation.target.nodeType === Node.ELEMENT_NODE) {
-                    processRoot(mutation.target);
-                    shouldRunHeuristicScan = true;
-                } else if (mutation.type === 'characterData') {
-                    shouldRunHeuristicScan = true;
-                }
-            }
-
-            if (shouldRunHeuristicScan) {
-                scheduleHeuristicScan('mutation');
-            }
-        });
-
-        observer.observe(root, {
-            attributes: true,
-            attributeFilter: ['aria-live', 'class', 'data-testid', 'id'],
-            characterData: true,
-            childList: true,
-            subtree: true
-        });
-
-        root.__crsrObserver = observer;
-        debugState.rootsObserved += 1;
-        debugLog('observer installed', { root: describeRoot(root) });
-    }
-
-    function isCrsrOwnedNode(node) {
-        const element = node?.nodeType === Node.ELEMENT_NODE
-            ? node
-            : node?.parentElement;
-        if (!element?.closest) {
-            return false;
-        }
-
-        return Boolean(element.closest('#crsr-generated-subtitle-overlay, #crsr-settings-root'));
-    }
-
-    function processRoot(root) {
-        if (!root.querySelectorAll) {
-            debugVerbose('processRoot skipped', {
-                reason: 'no-querySelectorAll',
-                root: describeRoot(root)
-            });
-            return;
-        }
-
-        debugState.processRootCalls += 1;
-
-        try {
-            const matches = root.querySelectorAll(PLAYER_SUBTITLE_SELECTOR_LIST);
-            debugState.candidatesMatched += matches.length;
-            if (matches.length) {
-                debugVerbose('processRoot matches', {
-                    count: matches.length,
-                    root: describeRoot(root)
-                });
-            }
-            matches.forEach(processCandidate);
-
-            if (root.matches?.(PLAYER_SUBTITLE_SELECTOR_LIST)) {
-                debugState.candidatesMatched += 1;
-                processCandidate(root);
-            }
-
-            scheduleHeuristicScan('process-root');
-        } catch (error) {
-            debugError('processRoot selector failed', error, {
-                root: describeRoot(root),
-                selector: PLAYER_SUBTITLE_SELECTOR_LIST
-            });
-        }
-    }
-
-    function processCandidate(element) {
-        if (!isSubtitleCandidate(element)) {
-            debugState.candidatesSkipped += 1;
-            rememberCandidate('skip:not-subtitle-candidate', element);
-            return;
-        }
-
-        if (element.id === 'velocity-canvas') {
-            element.style.setProperty('transform', `scale(${SUBTITLE_SCALE})`, 'important');
-            element.style.setProperty('transform-origin', 'bottom center', 'important');
-            element.style.setProperty('bottom', VERTICAL_POSITION, 'important');
-            debugState.candidatesProcessed += 1;
-            rememberCandidate('processed:velocity-canvas', element);
-            debugLog('processed velocity canvas', describeElement(element));
-            printSummarySoon();
-            return;
-        }
-
-        if (isOverlay(element)) {
-            element.style.setProperty('bottom', VERTICAL_POSITION, 'important');
-        }
-
-        if (hasSubtitleChild(element)) {
-            debugState.candidatesSkipped += 1;
-            rememberCandidate('skip:has-subtitle-child', element);
-            debugVerbose('candidate skipped because child will be processed', describeElement(element));
-            return;
-        }
-
-        element.setAttribute(PROCESSED_ATTR, 'true');
-        element.style.setProperty('scale', SUBTITLE_SCALE, 'important');
-        element.style.setProperty('transform-origin', 'bottom center', 'important');
-        debugState.candidatesProcessed += 1;
-        rememberCandidate('processed', element);
-        debugLog('processed subtitle candidate', describeElement(element));
-        printSummarySoon();
-    }
-
-    function isSubtitleCandidate(element) {
-        if (!(element instanceof HTMLElement) && !(element instanceof SVGElement)) {
-            return false;
-        }
-
-        try {
-            if (element.closest(INTERACTIVE_SELECTORS.join(','))) {
-                return false;
-            }
-        } catch (error) {
-            debugError('interactive selector failed', error, {
-                selector: INTERACTIVE_SELECTORS.join(','),
-                element: describeElement(element)
-            });
-        }
-
-        const marker = [
-            element.id,
-            element.className?.toString(),
-            element.getAttribute('data-testid')
-        ].join(' ').toLowerCase();
-
-        return element.id === 'velocity-canvas' ||
-            marker.includes('bmpui-ui-subtitle') ||
-            marker.includes('subtitle') ||
-            marker.includes('caption') ||
-            marker.includes('closed-caption') ||
-            marker.includes('text-track') ||
-            marker.includes('timedtext') ||
-            marker.includes('cue');
-    }
-
-    function isOverlay(element) {
-        const marker = [
-            element.className?.toString(),
-            element.getAttribute('data-testid')
-        ].join(' ').toLowerCase();
-
-        return marker.includes('overlay') ||
-            marker.includes('subtitle-region-container') ||
-            marker.includes('caption-region-container');
-    }
-
-    function hasSubtitleChild(element) {
-        return Array.from(element.children).some((child) => child.matches?.(SUBTITLE_SELECTOR_LIST) ||
-            child.querySelector?.(SUBTITLE_SELECTOR_LIST));
-    }
-
-    function registerShadowRoot(shadowRoot) {
+function registerShadowRoot(shadowRoot) {
         if (!shadowRoot || knownShadowRoots.has(shadowRoot)) {
             return;
         }
@@ -977,8 +569,6 @@
         knownShadowRoots.add(shadowRoot);
         debugState.shadowRootsKnown = knownShadowRoots.size;
         injectStyle(shadowRoot, cssSubtitleResize);
-        processRoot(shadowRoot);
-        observeRoot(shadowRoot);
         registerExistingShadowRoots(shadowRoot);
     }
 
@@ -997,356 +587,18 @@
             }
         });
     }
+    if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', initUi, { once: true });
+} else {
+    initUi();
+}
 
-    function startHeuristicInterval() {
-        if (!HEURISTIC_TEXT_OVERLAYS || heuristicInterval) {
-            return;
-        }
-
-        heuristicInterval = setInterval(() => {
-            scheduleHeuristicScan('interval');
-        }, HEURISTIC_SCAN_INTERVAL_MS);
-        debugLog('heuristic scanner started', {
-            intervalMs: HEURISTIC_SCAN_INTERVAL_MS,
-            textSelector: HEURISTIC_TEXT_SELECTOR
-        });
-    }
-
-    function scheduleHeuristicScan(reason) {
-        if (!HEURISTIC_TEXT_OVERLAYS || heuristicTimer) {
-            return;
-        }
-
-        heuristicTimer = setTimeout(() => {
-            heuristicTimer = null;
-            processHeuristicTextOverlays(reason);
-        }, 120);
-    }
-
-    function processHeuristicTextOverlays(reason) {
-        if (!HEURISTIC_TEXT_OVERLAYS) {
-            return [];
-        }
-
-        if (isGeneratedSubtitleOverlayActive()) {
-            debugVerbose('heuristic scan skipped', {
-                reason,
-                because: 'generated-subtitle-overlay-active'
-            });
-            return [];
-        }
-
-        debugState.heuristicScanCalls += 1;
-        debugState.lastHeuristicReason = reason;
-        registerExistingShadowRoots(document);
-
-        const players = getVisiblePlayers();
-        const rawCandidates = getHeuristicTextCandidates(players, false);
-        const candidates = pruneNestedCandidates(rawCandidates);
-        let processedCount = 0;
-
-        debugState.heuristicCandidatesMatched += rawCandidates.length;
-
-        candidates.forEach(({ element }) => {
-            if (element.getAttribute(PROCESSED_ATTR) === 'true') {
-                return;
-            }
-
-            processHeuristicCandidate(element);
-            processedCount += 1;
-        });
-
-        if (rawCandidates.length || processedCount) {
-            debugLog('heuristic scan', {
-                reason,
-                players: players.length,
-                matched: rawCandidates.length,
-                selected: candidates.length,
-                processed: processedCount,
-                samples: candidates.slice(0, 8).map(({ element, player, text }) => ({
-                    text,
-                    element: describeElement(element),
-                    player: describeElement(player).selector
-                }))
-            });
-        }
-
-        if (processedCount) {
-            printSummarySoon();
-        }
-
-        return candidates;
-    }
-
-    function processHeuristicCandidate(element) {
-        const computed = getComputedStyle(element);
-
-        element.setAttribute(PROCESSED_ATTR, 'true');
-        element.setAttribute(HEURISTIC_ATTR, 'true');
-        element.style.setProperty('scale', SUBTITLE_SCALE, 'important');
-        element.style.setProperty('transform-origin', 'bottom center', 'important');
-
-        if (computed.display === 'inline') {
-            element.style.setProperty('display', 'inline-block', 'important');
-        }
-
-        debugState.heuristicCandidatesProcessed += 1;
-        debugState.candidatesProcessed += 1;
-        rememberCandidate('processed:heuristic-text-overlay', element);
-        debugLog('processed heuristic subtitle candidate', describeElement(element));
-    }
-
-    function clearHeuristicProcessedElements(reason) {
-        const elements = deepQueryAll(`[${HEURISTIC_ATTR}="true"]`);
-        let count = 0;
-
-        elements.forEach((element) => {
-            if (!(element instanceof HTMLElement) && !(element instanceof SVGElement)) {
-                return;
-            }
-
-            element.removeAttribute(HEURISTIC_ATTR);
-            element.removeAttribute(PROCESSED_ATTR);
-            element.style.removeProperty('scale');
-            element.style.removeProperty('transform-origin');
-            element.style.removeProperty('display');
-            count += 1;
-        });
-
-        if (count) {
-            debugLog('cleared heuristic subtitle candidates', { reason, count });
-        }
-
-        return count;
-    }
-
-    function isGeneratedSubtitleOverlayActive() {
-        return GENERATED_SUBTITLE_OVERLAY &&
-            document.documentElement.classList.contains('crsr-generated-subtitle-active') &&
-            Boolean(playbackState.cues.length || playbackState.annotationCues.length);
-    }
-
-    function getHeuristicTextCandidates(players = getVisiblePlayers(), includeProcessed = false) {
-        if (!players.length) {
-            return [];
-        }
-
-        return deepQueryAll(HEURISTIC_TEXT_SELECTOR).reduce((matches, element) => {
-            const match = getHeuristicMatch(element, players, includeProcessed);
-            if (match) {
-                matches.push(match);
-            }
-            return matches;
-        }, []);
-    }
-
-    function getHeuristicMatch(element, players, includeProcessed) {
-        if (!(element instanceof HTMLElement)) {
-            return null;
-        }
-
-        const rect = element.getBoundingClientRect();
-        const player = players.find(({ rect: playerRect }) => rectMostlyInside(rect, playerRect));
-        if (!player) {
-            return null;
-        }
-
-        const computed = getComputedStyle(element);
-        if (!isHeuristicSubtitleElement(element, rect, computed, player.rect, includeProcessed)) {
-            return null;
-        }
-
-        return {
-            element,
-            player: player.element,
-            text: normalizeText(element.textContent)
-        };
-    }
-
-    function isHeuristicSubtitleElement(element, rect, computed, playerRect, includeProcessed) {
-        return !getHeuristicRejectReason(element, rect, computed, playerRect, includeProcessed);
-    }
-
-    function getHeuristicRejectReason(element, rect, computed, playerRect, includeProcessed) {
-        if (!includeProcessed && element.getAttribute(PROCESSED_ATTR) === 'true') {
-            return 'already-processed';
-        }
-
-        if (!includeProcessed && element.parentElement?.closest(`[${PROCESSED_ATTR}="true"]`)) {
-            return 'inside-processed-parent';
-        }
-
-        if (element.matches('button, a, input, select, textarea, video, canvas, svg, img, picture, script, style, noscript')) {
-            return 'non-text-tag';
-        }
-
-        const text = normalizeText(element.textContent);
-        if (text.length < 2 || text.length > 260) {
-            return 'text-length';
-        }
-
-        if (isControlishElement(element)) {
-            return 'controlish-element';
-        }
-
-        if (isControlishText(text)) {
-            return 'controlish-text';
-        }
-
-        if (!isVisibleTextElement(rect, computed)) {
-            return 'not-visible';
-        }
-
-        const centerX = rect.left + rect.width / 2;
-        const centerY = rect.top + rect.height / 2;
-        const horizontalRatio = (centerX - playerRect.left) / playerRect.width;
-        const verticalRatio = (centerY - playerRect.top) / playerRect.height;
-        const widthRatio = rect.width / playerRect.width;
-        const heightRatio = rect.height / playerRect.height;
-        const fontSize = Number.parseFloat(computed.fontSize) || 0;
-        const directText = getDirectText(element);
-
-        if (horizontalRatio < 0.04 || horizontalRatio > 0.96) {
-            return 'outside-horizontal-band';
-        }
-
-        if (verticalRatio < 0.42 || verticalRatio > 0.97) {
-            return 'outside-vertical-band';
-        }
-
-        if (widthRatio > 0.98 && heightRatio > 0.28) {
-            return 'too-large';
-        }
-
-        if (fontSize < 16 && text.length < 18) {
-            return 'small-font-short-text';
-        }
-
-        if (widthRatio < 0.015 && text.length <= 4 && fontSize < 20) {
-            return 'too-small';
-        }
-
-        if (!directText && countVisibleTextChildren(element) > 6) {
-            return 'container-with-many-text-children';
-        }
-
-        return null;
-    }
-
-    function isVisibleTextElement(rect, computed) {
-        if (!rect || rect.width < 3 || rect.height < 3) {
-            return false;
-        }
-
-        if (computed.display === 'none' || computed.visibility === 'hidden' || computed.visibility === 'collapse') {
-            return false;
-        }
-
-        if (Number.parseFloat(computed.opacity || '1') === 0) {
-            return false;
-        }
-
-        return true;
-    }
-
-    function isControlishElement(element) {
-        const ariaLive = element.getAttribute('aria-live');
-        if (ariaLive && element.id !== 'velocity-canvas') {
-            return true;
-        }
-
-        if (element.closest('[aria-hidden="true"]')) {
-            return true;
-        }
-
-        try {
-            return Boolean(element.closest(CONTROLISH_SELECTOR_LIST));
-        } catch (error) {
-            debugError('controlish selector failed', error, {
-                selector: CONTROLISH_SELECTOR_LIST,
-                element: describeElement(element)
-            });
-            return false;
-        }
-    }
-
-    function isControlishText(text) {
-        const normalized = normalizeText(text).toLowerCase();
-        const simplified = normalized.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-
-        if (/^\d{1,2}:\d{2}(?::\d{2})?(\s*\/\s*\d{1,2}:\d{2}(?::\d{2})?)?$/.test(simplified)) {
-            return true;
-        }
-
-        if (/^\d+(\.\d+)?x$/.test(simplified) || /^\d+%$/.test(simplified)) {
-            return true;
-        }
-
-        return [
-            'auto',
-            'audio',
-            'back',
-            'calidad',
-            'captions',
-            'configuracion',
-            'continue',
-            'continuar',
-            'english',
-            'episodes',
-            'episodios',
-            'exit fullscreen',
-            'forward',
-            'fullscreen',
-            'mute',
-            'next',
-            'normal',
-            'off',
-            'omitir intro',
-            'on',
-            'pause',
-            'play',
-            'previous',
-            'quality',
-            'rewind',
-            'saltar intro',
-            'settings',
-            'skip intro',
-            'speed',
-            'subtitles',
-            'subtitulos',
-            'unmute',
-            'velocidad',
-            'volume'
-        ].includes(simplified);
-    }
-
-    function countVisibleTextChildren(element) {
-        return Array.from(element.children).filter((child) => {
-            const text = normalizeText(child.textContent);
-            if (!text || !(child instanceof HTMLElement)) {
-                return false;
-            }
-
-            const rect = child.getBoundingClientRect();
-            const computed = getComputedStyle(child);
-            return isVisibleTextElement(rect, computed);
-        }).length;
-    }
-
-    function getDirectText(element) {
-        return normalizeText(Array.from(element.childNodes)
-            .filter((node) => node.nodeType === Node.TEXT_NODE)
-            .map((node) => node.textContent)
-            .join(' '));
-    }
-
-    function pruneNestedCandidates(candidates) {
-        return candidates.filter(({ element }) => !candidates.some(({ element: other }) => {
-            return other !== element && element.contains(other);
-        }));
-    }
-
-    function getVisiblePlayers() {
+function initUi() {
+    registerExistingShadowRoots(document);
+    ensureSettingsUi();
+    cleanupIfNotWatchPage('init-ui');
+}
+function getVisiblePlayers() {
         const found = [
             ...deepQueryAll(PLAYER_SELECTORS.join(',')),
             ...deepQueryAll('video').map((video) => video.closest(PLAYER_SELECTORS.join(',')) || video.parentElement)
@@ -1383,115 +635,6 @@
             rect.bottom <= containerRect.bottom + 6;
     }
 
-    function probe(options = {}) {
-        const result = buildProbeResult(options);
-        if (!options.silent) {
-            debugLog('probe', result);
-        }
-        return result;
-    }
-
-    function sample(options = {}) {
-        const durationMs = Math.max(1000, Math.min(30000, Number(options.durationMs || options.ms || 8000)));
-        const intervalMs = Math.max(200, Math.min(3000, Number(options.intervalMs || 500)));
-        const limit = Number.isFinite(options.limit) ? options.limit : DEBUG_MAX_ITEMS;
-        const startedAt = Date.now();
-        const snapshots = [];
-        const seen = new Map();
-
-        debugLog('sample started', { durationMs, intervalMs, limit });
-
-        function collect() {
-            const currentProbe = buildProbeResult({ limit, silent: true });
-            const video = deepQueryAll('video')[0];
-            const snapshot = {
-                atMs: Date.now() - startedAt,
-                currentTime: video ? round(video.currentTime || 0, 3) : null,
-                paused: video ? video.paused : null,
-                counts: currentProbe.counts,
-                accepted: currentProbe.accepted,
-                lowerText: currentProbe.rejected
-                    .filter((item) => item.rect.verticalRatio >= 0.42)
-                    .slice(0, limit)
-            };
-
-            snapshots.push(snapshot);
-
-            [...currentProbe.accepted, ...currentProbe.rejected].forEach((item) => {
-                const key = `${item.text}|${item.selector}`;
-                if (!seen.has(key)) {
-                    seen.set(key, {
-                        firstAtMs: snapshot.atMs,
-                        lastAtMs: snapshot.atMs,
-                        occurrences: 1,
-                        item
-                    });
-                    return;
-                }
-
-                const existing = seen.get(key);
-                existing.lastAtMs = snapshot.atMs;
-                existing.occurrences += 1;
-            });
-        }
-
-        return new Promise((resolve) => {
-            collect();
-
-            const interval = setInterval(collect, intervalMs);
-            setTimeout(async () => {
-                clearInterval(interval);
-
-                const playback = await analyzePlayback({ silent: true });
-                const result = {
-                    href: location.href,
-                    durationMs,
-                    intervalMs,
-                    snapshots: snapshots.slice(-Math.ceil(durationMs / intervalMs) - 2),
-                    uniqueTextItems: Array.from(seen.values())
-                        .sort((a, b) => b.occurrences - a.occurrences)
-                        .slice(0, limit),
-                    playback
-                };
-
-                debugState.lastSampleCount = snapshots.length;
-                debugLog('sample complete', result);
-                resolve(result);
-            }, durationMs);
-        });
-    }
-
-    function buildProbeResult(options = {}) {
-        registerExistingShadowRoots(document);
-
-        const limit = Number.isFinite(options.limit) ? options.limit : DEBUG_MAX_ITEMS;
-        const players = getVisiblePlayers();
-        const items = getPlayerTextProbeItems(players);
-        const accepted = items.filter((item) => !item.rejectReason);
-        const rejected = items.filter((item) => item.rejectReason);
-        const rejectReasonCounts = rejected.reduce((counts, item) => {
-            counts[item.rejectReason] = (counts[item.rejectReason] || 0) + 1;
-            return counts;
-        }, {});
-
-        debugState.lastProbeCount = items.length;
-
-        return {
-            href: location.href,
-            readyState: document.readyState,
-            title: document.title,
-            counts: {
-                players: players.length,
-                visibleTextItems: items.length,
-                accepted: accepted.length,
-                rejected: rejected.length,
-                rejectReasonCounts
-            },
-            accepted: accepted.slice(0, limit),
-            rejected: rejected.slice(0, limit),
-            players: players.map(({ element }) => describeElement(element)).slice(0, limit)
-        };
-    }
 
     async function analyzePlayback(options = {}) {
         const manifestUrls = getManifestUrls();
@@ -1683,7 +826,10 @@
 
     function rewritePlaybackHardSubsToClean(playback) {
         const hardSubs = playback?.hardSubs;
-        const cleanUrl = hardSubs?.none?.url;
+        const cleanUrl = (/\/playlist\/v1\/manifest\//i.test(String(playback?.url || '')) ? playback.url : null) ||
+            hardSubs?.none?.url ||
+            playback?.url;
+        const cleanFallbackUrl = hardSubs?.none?.fallbackVideoUrl || playback?.fallbackVideoUrl;
         if (!hardSubs || !cleanUrl) {
             return {
                 changed: false,
@@ -1692,13 +838,19 @@
         }
 
         const rewritten = cloneJson(playback);
+        if (rewritten.url) {
+            rewritten.url = cleanUrl;
+        }
         const languages = [];
         for (const [language, hardSub] of Object.entries(rewritten.hardSubs || {})) {
-            if (language === 'none' || !hardSub?.url || hardSub.url === cleanUrl) {
+            if (language === 'none' || !hardSub?.url) {
                 continue;
             }
 
             hardSub.url = cleanUrl;
+            if (cleanFallbackUrl && hardSub.fallbackVideoUrl) {
+                hardSub.fallbackVideoUrl = cleanFallbackUrl;
+            }
             hardSub.hlang = 'none';
             languages.push(language);
         }
@@ -1706,6 +858,8 @@
         if ('burnedInLocale' in rewritten) {
             rewritten.burnedInLocale = '';
         }
+
+        playbackState.lastCleanManifestUrl = cleanUrl;
 
         return {
             changed: languages.length > 0,
@@ -2441,7 +1595,6 @@
             return;
         }
 
-        clearHeuristicProcessedElements('generated-overlay-started');
         playbackState.lastOverlayGeometry = null;
         ensureGeneratedSubtitleOverlay();
         if (playbackState.renderRaf) {
@@ -2460,6 +1613,7 @@
         playbackState.renderRaf = null;
         playbackState.cues = [];
         playbackState.annotationCues = [];
+        playbackState.manifestPeriodOffsetSeconds = 0;
         playbackState.subtitleUrl = null;
         playbackState.subtitleFormat = null;
         playbackState.subtitleRawText = '';
@@ -2479,10 +1633,6 @@
         playbackState.lastAnnotationKeys = '';
         playbackState.lastOverlayGeometry = null;
         clearGeneratedAnnotationNodes();
-        if (playbackState.overlayText) {
-            playbackState.overlayText.textContent = '';
-            playbackState.overlayText.style.setProperty('visibility', 'hidden', 'important');
-        }
         clearGeneratedDialogueCanvas();
         document.documentElement.classList.remove('crsr-generated-subtitle-active');
         debugLog('generated subtitle state reset', { reason });
@@ -2519,9 +1669,10 @@
             return;
         }
 
-        const activeDialogue = getActiveGeneratedDialogue(video.currentTime);
+        const adjustedTime = Math.max(0, video.currentTime - (playbackState.manifestPeriodOffsetSeconds || 0));
+        const activeDialogue = getActiveGeneratedDialogue(adjustedTime);
         const geometryChanged = syncGeneratedSubtitleOverlayToVideo(video);
-        renderGeneratedAnnotations(video.currentTime, geometryChanged);
+        renderGeneratedAnnotations(adjustedTime, geometryChanged);
         renderGeneratedDialogueCanvas(activeDialogue, video, geometryChanged);
 
         playbackState.renderRaf = requestAnimationFrame(renderGeneratedSubtitleFrame);
@@ -3026,22 +2177,14 @@
     function getGeneratedSubtitleGeometry() {
         const video = getPrimaryVideo();
         const overlay = playbackState.overlay;
-        const anchor = playbackState.overlayAnchor;
-        const text = playbackState.overlayText;
         const videoRect = video?.getBoundingClientRect();
         const overlayRect = overlay?.getBoundingClientRect();
-        const anchorRect = anchor?.getBoundingClientRect();
-        const textRect = text?.getBoundingClientRect();
 
         return {
             video: summarizeRect(videoRect),
             overlay: summarizeRect(overlayRect),
-            anchor: summarizeRect(anchorRect),
-            text: summarizeRect(textRect),
             deltas: {
-                overlayVsVideoCenterX: centerDeltaX(overlayRect, videoRect),
-                anchorVsVideoCenterX: centerDeltaX(anchorRect, videoRect),
-                textVsVideoCenterX: centerDeltaX(textRect, videoRect)
+                overlayVsVideoCenterX: centerDeltaX(overlayRect, videoRect)
             }
         };
     }
@@ -3193,11 +2336,9 @@
             resetGeneratedOverlayReferences();
         }
 
-        if (playbackState.overlay && (
+         if (playbackState.overlay && (
             playbackState.dialogueCanvas?.parentNode !== playbackState.overlay ||
-            playbackState.annotationLayer?.parentNode !== playbackState.overlay ||
-            playbackState.overlayAnchor?.parentNode !== playbackState.overlay ||
-            playbackState.overlayText?.parentNode !== playbackState.overlayAnchor
+            playbackState.annotationLayer?.parentNode !== playbackState.overlay
         )) {
             playbackState.overlay.remove();
             resetGeneratedOverlayReferences();
@@ -3214,22 +2355,13 @@
             dialogueCanvas.id = 'crsr-generated-dialogue-canvas';
             const annotationLayer = document.createElement('div');
             annotationLayer.id = 'crsr-generated-annotation-layer';
-            const anchor = document.createElement('div');
-            anchor.id = 'crsr-generated-subtitle-anchor';
-            const text = document.createElement('div');
-            text.id = 'crsr-generated-subtitle-text';
-            text.style.setProperty('visibility', 'hidden', 'important');
-            anchor.appendChild(text);
             overlay.appendChild(dialogueCanvas);
             overlay.appendChild(annotationLayer);
-            overlay.appendChild(anchor);
             container.appendChild(overlay);
             playbackState.overlay = overlay;
             playbackState.dialogueCanvas = dialogueCanvas;
             playbackState.dialogueCanvasContext = dialogueCanvas.getContext('2d');
             playbackState.annotationLayer = annotationLayer;
-            playbackState.overlayAnchor = anchor;
-            playbackState.overlayText = text;
             playbackState.lastRenderedText = null;
             playbackState.lastRenderedDialogueKey = null;
             playbackState.lastDialogueCanvasSignature = null;
@@ -3247,8 +2379,6 @@
         playbackState.dialogueCanvas = null;
         playbackState.dialogueCanvasContext = null;
         playbackState.annotationLayer = null;
-        playbackState.overlayAnchor = null;
-        playbackState.overlayText = null;
         playbackState.lastRenderedText = null;
         playbackState.lastRenderedDialogueKey = null;
         playbackState.lastDialogueCanvasSignature = null;
@@ -3403,8 +2533,19 @@
             }
 
             const wrappedFetch = function crsrFetch(input, init) {
-                const requestUrl = getFetchInputUrl(input);
+                let requestUrl = getFetchInputUrl(input);
                 const method = init?.method || input?.method || 'GET';
+
+                if (FORCE_CLEAN_STREAM_FOR_HARDSUBS && playbackState.lastCleanManifestUrl &&
+                    /\/playlist\/v1\/manifest\//i.test(String(requestUrl || '')) &&
+                    requestUrl !== playbackState.lastCleanManifestUrl) {
+                    requestUrl = playbackState.lastCleanManifestUrl;
+                    if (typeof input === 'string' || input instanceof URL) {
+                        arguments[0] = requestUrl;
+                    } else if (input instanceof Request) {
+                        arguments[0] = new Request(requestUrl, input);
+                    }
+                }
 
                 let fetchResult;
                 try {
@@ -3464,9 +2605,17 @@
             const originalSend = proto.send;
 
             proto.open = function crsrOpen(method, url) {
+                let normalized = normalizeNetworkUrl(url);
+                if (FORCE_CLEAN_STREAM_FOR_HARDSUBS && playbackState.lastCleanManifestUrl &&
+                    /\/playlist\/v1\/manifest\//i.test(String(normalized || '')) &&
+                    normalized !== playbackState.lastCleanManifestUrl) {
+                    normalized = playbackState.lastCleanManifestUrl;
+                    arguments[1] = normalized;
+                }
+
                 this.__crsrRequest = {
                     method: method || 'GET',
-                    url: normalizeNetworkUrl(url),
+                    url: normalized,
                     context
                 };
 
@@ -3481,6 +2630,23 @@
                     const responseUrl = normalizeNetworkUrl(xhr.responseURL || request.url);
                     const contentType = getXhrHeader(xhr, 'content-type');
                     const status = typeof xhr.status === 'number' ? xhr.status : null;
+
+                    if (FORCE_CLEAN_STREAM_FOR_HARDSUBS && status >= 200 && status < 300 &&
+                        isPlaybackV3Url(responseUrl) && typeof xhr.responseText === 'string') {
+                        try {
+                            const parsed = JSON.parse(xhr.responseText);
+                            recordPlaybackResponse(parsed, responseUrl, { source: 'xhr', context, method: request.method, status, contentType });
+                            queueGeneratedSubtitleLoad('playback-xhr');
+                            const rewrite = rewritePlaybackHardSubsToClean(parsed);
+                            if (rewrite.changed) {
+                                const rewrittenText = JSON.stringify(rewrite.playback);
+                                Object.defineProperty(xhr, 'responseText', { get: () => rewrittenText });
+                                Object.defineProperty(xhr, 'response', { get: () => xhr.responseType === 'json' ? rewrite.playback : rewrittenText });
+                            }
+                        } catch (error) {
+                            recordPlaybackError('xhr playback rewrite failed', error, { url: responseUrl });
+                        }
+                    }
 
                     recordNetworkUrl(responseUrl, {
                         source: 'xhr',
@@ -3649,11 +2815,16 @@
         };
 
         if (classification.isManifest) {
-            bodyRecord.summary = parseManifestSummary(text);
-            upsertNetworkBody(networkState.manifestBodies, bodyRecord);
-            recordNetworkUrl(normalizedUrl, meta);
-            warnHardSubManifest(bodyRecord);
-            debugLog('network manifest body captured', sanitizeNetworkBodyRecord(bodyRecord));
+         bodyRecord.summary = parseManifestSummary(text);
+         const stitchedOffset = extractStitchedPeriodOffsetSeconds(text);
+         if (stitchedOffset > 0) {
+             playbackState.manifestPeriodOffsetSeconds = stitchedOffset;
+             debugLog('stitched pre-roll period offset detected', { offsetSeconds: stitchedOffset });
+         }
+         upsertNetworkBody(networkState.manifestBodies, bodyRecord);
+         recordNetworkUrl(normalizedUrl, meta);
+         warnHardSubManifest(bodyRecord);
+         debugLog('network manifest body captured', sanitizeNetworkBodyRecord(bodyRecord));
         } else if (classification.isSubtitleLike) {
             upsertNetworkBody(networkState.subtitleBodies, bodyRecord);
             recordNetworkUrl(normalizedUrl, meta);
@@ -3803,7 +2974,26 @@
         });
     }
 
-    function parseManifestSummary(text) {
+    function extractStitchedPeriodOffsetSeconds(manifestText) {
+     const periods = Array.from(String(manifestText || '').matchAll(/<Period\b([^>]*)>/gi));
+     if (periods.length < 2) {
+         return 0;
+     }
+     const secondStart = getXmlAttr(periods[1][1], 'start');
+     if (!secondStart) {
+         return 0;
+     }
+     const match = secondStart.match(/^PT(?:(\d+(?:\.\d+)?)H)?(?:(\d+(?:\.\d+)?)M)?(?:(\d+(?:\.\d+)?)S)?$/i);
+     if (!match) {
+         return 0;
+     }
+     const hours = Number(match[1] || 0);
+     const minutes = Number(match[2] || 0);
+     const seconds = Number(match[3] || 0);
+     return hours * 3600 + minutes * 60 + seconds;
+ }
+
+ function parseManifestSummary(text) {
         const manifestText = String(text || '');
 
         if (/^\s*#EXTM3U/im.test(manifestText)) {
@@ -3927,98 +3117,6 @@
         return array.indexOf(value) === index;
     }
 
-    function getPlayerTextProbeItems(players = getVisiblePlayers()) {
-        if (!players.length) {
-            return [];
-        }
-
-        const seen = new Set();
-
-        return deepQueryAll('*').reduce((items, element) => {
-            if (!(element instanceof HTMLElement) || seen.has(element)) {
-                return items;
-            }
-
-            seen.add(element);
-
-            const rect = element.getBoundingClientRect();
-            const player = players.find(({ rect: playerRect }) => rectMostlyInside(rect, playerRect));
-            if (!player) {
-                return items;
-            }
-
-            const computed = getComputedStyle(element);
-            if (!isVisibleTextElement(rect, computed)) {
-                return items;
-            }
-
-            const text = getElementDebugText(element);
-            if (!text) {
-                return items;
-            }
-
-            const rejectReason = getHeuristicRejectReason(element, rect, computed, player.rect, true);
-            const centerX = rect.left + rect.width / 2;
-            const centerY = rect.top + rect.height / 2;
-
-            items.push({
-                rejectReason,
-                text: text.slice(0, 180),
-                selector: describeElement(element).selector,
-                tag: element.tagName.toLowerCase(),
-                id: element.id || null,
-                className: element.className?.toString() || null,
-                directText: getDirectText(element).slice(0, 180),
-                player: describeElement(player.element).selector,
-                rect: {
-                    x: Math.round(rect.x),
-                    y: Math.round(rect.y),
-                    width: Math.round(rect.width),
-                    height: Math.round(rect.height),
-                    verticalRatio: round((centerY - player.rect.top) / player.rect.height, 3),
-                    horizontalRatio: round((centerX - player.rect.left) / player.rect.width, 3)
-                },
-                style: {
-                    display: computed.display,
-                    visibility: computed.visibility,
-                    opacity: computed.opacity,
-                    position: computed.position,
-                    fontSize: computed.fontSize,
-                    zIndex: computed.zIndex,
-                    transform: computed.transform,
-                    scale: computed.scale
-                }
-            });
-
-            return items;
-        }, []);
-    }
-
-    function getElementDebugText(element) {
-        const before = getPseudoText(element, '::before');
-        const after = getPseudoText(element, '::after');
-        return normalizeText([
-            element.textContent,
-            before,
-            after
-        ].filter(Boolean).join(' '));
-    }
-
-    function getPseudoText(element, pseudo) {
-        let content = '';
-        try {
-            content = getComputedStyle(element, pseudo).content;
-        } catch (error) {
-            return '';
-        }
-
-        if (!content || content === 'none' || content === 'normal' || content === '""' || content === "''") {
-            return '';
-        }
-
-        return normalizeText(content.replace(/^['"]|['"]$/g, ''));
-    }
-
     function round(value, digits) {
         const factor = 10 ** digits;
         return Math.round(value * factor) / factor;
@@ -4030,24 +3128,13 @@
                 DEBUG,
                 DEBUG_VERBOSE,
                 SUBTITLE_SCALE,
-                VERTICAL_POSITION,
                 FORCE_CLEAN_STREAM_FOR_HARDSUBS,
                 GENERATED_SUBTITLE_OVERLAY,
                 GENERATED_SUBTITLE_LANGUAGE,
                 GENERATED_SUBTITLE_VERTICAL_POSITION
             },
-            selectors: {
-                PLAYER_SELECTORS,
-                SUBTITLE_SELECTORS,
-                INTERACTIVE_SELECTORS,
-                CONTROLISH_SELECTORS,
-                HEURISTIC_TEXT_SELECTOR,
-                PLAYER_SUBTITLE_SELECTOR_LIST
-            },
             state: debugState,
             scan,
-            probe,
-            sample,
             analyzePlayback,
             summary: () => cloneDebugState(),
             network: () => cloneNetworkState(),
@@ -4062,14 +3149,6 @@
             loadRequestedFontStylesheet,
             loadGeneratedFontStylesheet,
             resetGeneratedSubtitleSettings,
-            rescan: () => {
-                registerExistingShadowRoots(document);
-                processRoot(document);
-                processHeuristicTextOverlays('manual-rescan');
-                const result = scan();
-                debugLog('manual rescan', result);
-                return result;
-            }
         };
         window.__CRSR_DEBUG__ = api;
         DEBUG_WINDOW.__CRSR_DEBUG__ = api;
@@ -4077,82 +3156,57 @@
     }
 
     function scan() {
-        registerExistingShadowRoots(document);
+      registerExistingShadowRoots(document);
 
-        const players = getVisiblePlayers();
-        const configuredSubtitleMatches = deepQueryAll(PLAYER_SUBTITLE_SELECTOR_LIST);
-        const broadSelector = '[id*="subtitle" i], [class*="subtitle" i], [id*="caption" i], [class*="caption" i], [id*="cue" i], [class*="cue" i], [id*="text" i], [class*="text" i], [class*="bmpui" i], [class*="bitmovin" i]';
-        const heuristicCandidates = pruneNestedCandidates(getHeuristicTextCandidates(players, true));
-        const playerTextProbeItems = getPlayerTextProbeItems(players);
-        const manifestUrls = getManifestUrls();
-        const subtitleLikeUrls = getSubtitleLikeResourceUrls();
-        const playerTextRejectReasonCounts = playerTextProbeItems.reduce((counts, item) => {
-            if (item.rejectReason) {
-                counts[item.rejectReason] = (counts[item.rejectReason] || 0) + 1;
-            }
-            return counts;
-        }, {});
-        const videoDetails = deepQueryAll('video').map((video) => ({
-            element: describeElement(video),
-            textTracks: Array.from(video.textTracks || []).map((track) => ({
-                kind: track.kind,
-                label: track.label,
-                language: track.language,
-                mode: track.mode,
-                cues: track.cues ? track.cues.length : null,
-                activeCues: track.activeCues ? track.activeCues.length : null
-            }))
-        }));
+      const players = getVisiblePlayers();
+      const manifestUrls = getManifestUrls();
+      const subtitleLikeUrls = getSubtitleLikeResourceUrls();
+      const videoDetails = deepQueryAll('video').map((video) => ({
+          element: describeElement(video),
+          textTracks: Array.from(video.textTracks || []).map((track) => ({
+              kind: track.kind,
+              label: track.label,
+              language: track.language,
+              mode: track.mode,
+              cues: track.cues ? track.cues.length : null,
+              activeCues: track.activeCues ? track.activeCues.length : null
+          }))
+      }));
 
-        return {
-            href: location.href,
-            readyState: document.readyState,
-            title: document.title,
-            counts: {
-                players: players.length,
-                configuredSubtitleMatches: configuredSubtitleMatches.length,
-                heuristicTextCandidates: heuristicCandidates.length,
-                playerVisibleText: playerTextProbeItems.length,
-                openShadowRoots: knownShadowRoots.size,
-                videos: videoDetails.length,
-                canvases: deepQueryAll('canvas').length,
-                iframes: deepQueryAll('iframe').length,
-                manifests: manifestUrls.length,
-                subtitleLikeResources: subtitleLikeUrls.length,
-                playbackV3Responses: playbackState.responses.length,
-                generatedSubtitleCues: playbackState.cues.length,
-                generatedAnnotationCues: playbackState.annotationCues.length,
-                cleanStreamRewrites: playbackState.cleanStreamRewrites,
-                ariaLive: deepQueryAll('[aria-live]').length,
-                broadSubtitleLike: deepQueryAll(broadSelector).length,
-                playerTextRejectReasonCounts
-            },
-            players: players.map(({ element }) => describeElement(element)).slice(0, DEBUG_MAX_ITEMS),
-            configuredSubtitleMatches: configuredSubtitleMatches.map(describeElement).slice(0, DEBUG_MAX_ITEMS),
-            heuristicTextCandidates: heuristicCandidates.map(({ element, player, text }) => ({
-                text,
-                element: describeElement(element),
-                player: describeElement(player).selector
-            })).slice(0, DEBUG_MAX_ITEMS),
-            playerVisibleText: playerTextProbeItems.slice(0, DEBUG_MAX_ITEMS),
-            broadSubtitleLike: deepQueryAll(broadSelector).map(describeElement).slice(0, DEBUG_MAX_ITEMS),
-            canvases: deepQueryAll('canvas').map(describeElement).slice(0, DEBUG_MAX_ITEMS),
-            iframes: deepQueryAll('iframe').map(describeElement).slice(0, DEBUG_MAX_ITEMS),
-            ariaLive: deepQueryAll('[aria-live]').map(describeElement).slice(0, DEBUG_MAX_ITEMS),
-            openShadowRoots: Array.from(knownShadowRoots).map(describeRoot).slice(0, DEBUG_MAX_ITEMS),
-            playbackResources: {
-                manifestUrls: manifestUrls.map(redactUrl).slice(0, DEBUG_MAX_ITEMS),
-                subtitleLikeUrls: subtitleLikeUrls.map(redactUrl).slice(0, DEBUG_MAX_ITEMS),
-                hardsubLocales: manifestUrls.map(getHardsubLocaleFromUrl).filter(Boolean).filter(uniqueFilter),
-                networkRequests: networkState.requests.length,
-                capturedManifestBodies: networkState.manifestBodies.length,
-                playbackV3Responses: playbackState.responses.length
-            },
-            generatedSubtitles: cloneGeneratedSubtitleState(),
-            videos: videoDetails,
-            state: cloneDebugState()
-        };
-    }
+      return {
+          href: location.href,
+          readyState: document.readyState,
+          title: document.title,
+          counts: {
+              players: players.length,
+              openShadowRoots: knownShadowRoots.size,
+              videos: videoDetails.length,
+              canvases: deepQueryAll('canvas').length,
+              iframes: deepQueryAll('iframe').length,
+              manifests: manifestUrls.length,
+              subtitleLikeResources: subtitleLikeUrls.length,
+              playbackResponses: playbackState.responses.length,
+              generatedSubtitleCues: playbackState.cues.length,
+              generatedAnnotationCues: playbackState.annotationCues.length,
+              cleanStreamRewrites: playbackState.cleanStreamRewrites
+          },
+          players: players.map(({ element }) => describeElement(element)).slice(0, DEBUG_MAX_ITEMS),
+          canvases: deepQueryAll('canvas').map(describeElement).slice(0, DEBUG_MAX_ITEMS),
+          iframes: deepQueryAll('iframe').map(describeElement).slice(0, DEBUG_MAX_ITEMS),
+          openShadowRoots: Array.from(knownShadowRoots).map(describeRoot).slice(0, DEBUG_MAX_ITEMS),
+          playbackResources: {
+              manifestUrls: manifestUrls.map(redactUrl).slice(0, DEBUG_MAX_ITEMS),
+              subtitleLikeUrls: subtitleLikeUrls.map(redactUrl).slice(0, DEBUG_MAX_ITEMS),
+              hardsubLocales: manifestUrls.map(getHardsubLocaleFromUrl).filter(Boolean).filter(uniqueFilter),
+              networkRequests: networkState.requests.length,
+              capturedManifestBodies: networkState.manifestBodies.length,
+              playbackResponses: playbackState.responses.length
+          },
+          generatedSubtitles: cloneGeneratedSubtitleState(),
+          videos: videoDetails,
+          state: cloneDebugState()
+      };
+  }
 
     function safeQueryAll(selector, root = document) {
         try {
@@ -5165,7 +4219,6 @@
             className: element.className?.toString() || null,
             dataTestId: element.getAttribute?.('data-testid'),
             ariaLive: element.getAttribute?.('aria-live'),
-            processed: element.getAttribute?.(PROCESSED_ATTR),
             textSnippet: normalizeText(element.textContent).slice(0, 120),
             rect: rect ? {
                 x: Math.round(rect.x),
