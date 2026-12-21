@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Crunchyroll Custom Subtitle Renderer and Resizer
 // @namespace    https://github.com/grumbled/Crunchyroll-Custom-Subtitle-Renderer-and-Resizer
-// @version      1.2
+// @version      1.20
 // @description  Forces clean Crunchyroll playback and renders adjustable ASS subtitles, annotations, and local subtitle files (Updated fork with playback v4 fix, hide hotkey, and SPA cleanup)
 // @author       grumbled (original by neura-neura)
 // @homepageURL  https://github.com/grumbled/Crunchyroll-Custom-Subtitle-Renderer-and-Resizer
